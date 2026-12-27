@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#16002f">
+<title>Stereo Dash 0.3</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#090018;font-family:Arial,Helvetica,sans-serif;touch-action:none}
+body{display:flex;align-items:center;justify-content:center}
+#shell{width:min(100vw,177.7778vh);height:min(100vh,56.25vw);position:relative;background:#16002f;box-shadow:0 0 45px #6d27c9}
+canvas{display:block;width:100%;height:100%;outline:none}
+#hint{position:absolute;left:0;right:0;bottom:7px;text-align:center;color:#cbb9ef;font-size:clamp(9px,1.3vw,13px);pointer-events:none;text-shadow:0 1px 3px #000}
+</style>
+</head>
+<body>
+<div id="shell"><canvas id="game" width="960" height="540" tabindex="0"></canvas><div id="hint">SPACE / ↑ / CLICK — JUMP · ESC — PAUSE · R — RESTART</div></div>
+<script>
+"use strict";
+(()=>{
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+const W=960,H=540,GROUND=430,PLAYER=34,GRAVITY=.72,JUMP=-13.2,SPEED=4.6,LEVEL_LENGTH=5250;
+const C={white:"#fff",cyan:"#32f0e1",purple:"#4e00b4",pink:"#ff3778",green:"#00e150"};
+const Screen={MENU:"menu",SELECT:"select",SETTINGS:"settings",GAME:"game"};
+const Mode={NORMAL:"normal",PRACTICE:"practice"};
+let screen=Screen.MENU,mode=Mode.NORMAL,camera=0,playerY=GROUND-PLAYER,vy=0,rotation=0,progress=0;
+let grounded=true,started=false,dead=false,won=false,paused=false,autoCheckpoints=false,attempts=1,lastAuto=0;
+let obstacles=[],checkpoints=[];
+const rect=(x,y,w,h)=>({x,y,w,h});
+const placeButton=rect(350,462,110,58),removeButton=rect(500,462,110,58);
+function buildLevel(){
+ obstacles=[];
+ const spike=x=>obstacles.push({x,y:GROUND-36,w:36,h:36,spike:true});
+ const block=(x,n)=>{let h=n*42;obstacles.push({x,y:GROUND-h,w:44,h,spike:false})};
+ spike(470);spike(700);spike(900);spike(936);block(1160,1);spike(1390);spike(1426);block(1650,1);
+ spike(1880);spike(1916);spike(2150);spike(2186);spike(2222);block(2470,1);spike(2730);spike(2766);
+ block(3010,2);spike(3300);spike(3336);block(3590,1);spike(3850);spike(3886);spike(3922);
+ block(4200,2);spike(4510);spike(4546);block(4810,1);spike(5070);spike(5106);
+}
+function resetRun(count){if(count)attempts++;camera=0;playerY=GROUND-PLAYER;vy=0;rotation=0;progress=0;grounded=true;started=dead=won=paused=false;checkpoints=[];lastAuto=0}
+function startLevel(m){mode=m;attempts=1;resetRun(false);screen=Screen.GAME;canvas.focus()}
+function respawn(){if(!checkpoints.length){resetRun(true);return}const cp=checkpoints[checkpoints.length-1];camera=cp.camera;playerY=cp.y;vy=0;rotation=0;grounded=true;progress=Math.min(1,camera/LEVEL_LENGTH);started=dead=won=paused=false;attempts++}
+function jump(){
+ if(screen!==Screen.GAME||paused)return;
+ if(dead){if(mode===Mode.PRACTICE&&checkpoints.length)respawn();else resetRun(true);return}
+ if(won){resetRun(true);return}
+ started=true;if(grounded){vy=JUMP;grounded=false}
+}
+function placeCheckpoint(){if(screen!==Screen.GAME||mode!==Mode.PRACTICE||paused||dead||won||checkpoints.length>=200)return;checkpoints.push({camera,y:playerY})}
+function removeCheckpoint(){if(screen!==Screen.GAME||mode!==Mode.PRACTICE||paused)return;checkpoints.pop()}
+function die(){dead=true;started=false}
+function update(){
+ const oldY=playerY,oldBottom=oldY+PLAYER;camera+=SPEED;vy+=GRAVITY;playerY+=vy;grounded=false;
+ if(playerY+PLAYER>=GROUND){playerY=GROUND-PLAYER;vy=0;grounded=true}
+ const left=camera+145+4,right=camera+145+PLAYER-4,top=playerY+4,bottom=playerY+PLAYER-3;
+ for(const o of obstacles){if(o.spike||right<=o.x||left>=o.x+o.w)continue;const overlap=bottom>o.y+1&&top<o.y+o.h;if(!overlap)continue;
+  if(vy>=0&&oldBottom<=o.y+7){playerY=o.y-PLAYER;vy=0;grounded=true;bottom=playerY+PLAYER-3}else{die();return}}
+ // Triangle-vs-player-box collision: test the triangle's horizontal slice at the box edges and center.
+ for(const o of obstacles){if(!o.spike||right<=o.x||left>=o.x+o.w)continue;
+  const samples=[left,Math.max(left,o.x),Math.min(right,o.x+o.w),(left+right)/2,right];
+  let hit=false;for(const x of samples){if(x<o.x||x>o.x+o.w)continue;const surface=GROUND-36*(1-Math.abs(x-(o.x+18))/18);if(bottom>surface&&top<GROUND){hit=true;break}}
+  if(hit){die();return}}
+ if(grounded)rotation=Math.round(rotation/(Math.PI/2))*(Math.PI/2);else rotation+=.105;
+ if(mode===Mode.PRACTICE&&autoCheckpoints&&grounded&&camera-lastAuto>=650){checkpoints.push({camera,y:playerY});lastAuto=camera}
+ progress=Math.min(1,camera/LEVEL_LENGTH);if(camera>=LEVEL_LENGTH){won=true;started=false}
+}
+function polygon(points,fill,stroke,line=2){ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)ctx.lineTo(points[i][0],points[i][1]);ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.lineWidth=line;ctx.strokeStyle=stroke;ctx.stroke()}}
+function centered(text,y,size,color="#fff"){ctx.font="bold "+size+"px Arial";ctx.textAlign="center";ctx.fillStyle=color;ctx.fillText(text,W/2,y)}
+function background(offset){
+ const grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,"#4e00b4");grad.addColorStop(1,"#0d0030");ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+ ctx.strokeStyle="rgba(160,75,255,.14)";ctx.lineWidth=1;const shift=(offset*.25)%80;
+ for(let x=-shift;x<W;x+=80){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.moveTo(x,0);ctx.lineTo(x+180,H);ctx.stroke()}
+ for(let y=20;y<H;y+=80){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ ctx.fillStyle="#1e0a4b";ctx.fillRect(0,GROUND,W,H-GROUND);ctx.fillStyle="#46f0ff";ctx.fillRect(0,GROUND,W,4);
+ ctx.strokeStyle="rgba(50,150,255,.35)";for(let x=0;x<W;x+=34)ctx.strokeRect(x,GROUND+8,25,24)
+}
+function button(x,y,w,h,label,color){
+ ctx.fillStyle="rgba(0,0,0,.36)";round(x+3,y+5,w,h,16);ctx.fill();
+ const gr=ctx.createLinearGradient(x,y,x,y+h);gr.addColorStop(0,color);gr.addColorStop(1,shade(color));ctx.fillStyle=gr;round(x,y,w,h,16);ctx.fill();
+ ctx.lineWidth=2;ctx.strokeStyle="rgba(230,220,255,.75)";round(x,y,w,h,16);ctx.stroke();
+ ctx.font="bold 19px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="#fff";ctx.fillText(label,x+w/2,y+h/2+1);ctx.textBaseline="alphabetic"
+}
+function shade(hex){let n=parseInt(hex.slice(1),16);return "#"+[16,8,0].map(s=>Math.max(0,((n>>s)&255)-45).toString(16).padStart(2,"0")).join("")}
+function round(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
+function drawCube(x,y,size,angle){
+ ctx.save();ctx.translate(x+size/2,y+size/2);ctx.rotate(angle);ctx.translate(-size/2,-size/2);
+ ctx.fillStyle="#00ffdc";ctx.fillRect(0,0,size,size);ctx.lineWidth=3;ctx.strokeStyle="#0a0f2d";ctx.strokeRect(2,2,size-4,size-4);
+ ctx.fillStyle="#052d46";ctx.fillRect(8,9,6,7);ctx.fillRect(22,9,6,7);ctx.strokeStyle="#dcffff";ctx.beginPath();ctx.moveTo(8,25);ctx.lineTo(26,25);ctx.stroke();ctx.restore()
+}
+function gem(cx,cy,size){
+ ctx.fillStyle="rgba(0,255,95,.22)";ctx.beginPath();ctx.arc(cx,cy,size,0,Math.PI*2);ctx.fill();
+ polygon([[cx,cy-size],[cx+size/2,cy],[cx,cy+size],[cx-size/2,cy]],"#00e150","#beffcd",2);
+ polygon([[cx,cy-size+5],[cx+size/4,cy-2],[cx,cy+size/2],[cx-size/4,cy-2]],"rgba(220,255,225,.7)")
+}
+function overlay(){ctx.fillStyle="rgba(0,0,0,.57)";ctx.fillRect(0,0,W,H)}
+function drawMenu(){background(0);centered("STEREO DASH",145,54);centered("A rhythm platformer",183,18,"#64f5ff");drawCube(455,220,50,0);button(350,330,260,58,"PLAY","#00bedc");button(350,405,260,58,"SETTINGS","#782ddc");centered("SPACE / CLICK — JUMP",505,13,"#dcd2ff")}
+function drawSelect(){background(0);centered("SELECT LEVEL",115,42);button(300,205,360,62,"STEREO MADNESS","#00afdc");button(300,290,360,55,"NORMAL MODE","#00a064");button(300,360,360,55,"PRACTICE MODE","#28a05a");button(300,445,360,45,"BACK","#6437aa");centered("Choose how you want to play",165,16,"#d2c3ff")}
+function drawSettings(){background(0);centered("SETTINGS",130,44);button(280,235,400,60,"AUTO CHECKPOINTS: "+(autoCheckpoints?"ON":"OFF"),autoCheckpoints?"#009664":"#644196");button(350,355,260,55,"BACK","#6437aa");centered("Practice Mode only",310,15,"#cdbfff")}
+function practiceButton(r,add){ctx.fillStyle="rgba(25,8,65,.86)";round(r.x,r.y,r.w,r.h,18);ctx.fill();ctx.lineWidth=2.5;ctx.strokeStyle="#e1cdff";round(r.x,r.y,r.w,r.h,18);ctx.stroke();gem(r.x+r.w/2,r.y+r.h/2,22);if(!add){ctx.lineWidth=4;ctx.strokeStyle="#ff3246";ctx.beginPath();ctx.moveTo(r.x+34,r.y+12);ctx.lineTo(r.x+r.w-34,r.y+r.h-12);ctx.moveTo(r.x+r.w-34,r.y+12);ctx.lineTo(r.x+34,r.y+r.h-12);ctx.stroke()}}
+function drawGame(){
+ background(camera);ctx.fillStyle="rgba(115,70,200,.25)";for(let x=-40;x<W+80;x+=160)polygon([[x,GROUND],[x+80,GROUND-90],[x+160,GROUND]],"rgba(115,70,200,.25)");
+ if(mode===Mode.PRACTICE)for(const cp of checkpoints){const sx=Math.round(145+cp.camera-camera);if(sx>-30&&sx<W+30)gem(sx,cp.y+PLAYER/2,17)}
+ for(const o of obstacles){const sx=Math.round(o.x-camera);if(sx<-60||sx>W+60)continue;if(o.spike)polygon([[sx,GROUND],[sx+18,GROUND-36],[sx+36,GROUND]],"#ff3778","#ffbee1",3);else{ctx.fillStyle="#19b4dc";ctx.fillRect(sx,o.y,o.w,o.h);ctx.lineWidth=3;ctx.strokeStyle="#a0faff";ctx.strokeRect(sx+1,o.y+1,o.w-2,o.h-2);ctx.fillStyle="#0a4182";ctx.fillRect(sx+7,o.y+7,o.w-14,o.h-14)}}
+ const fx=LEVEL_LENGTH-camera;if(fx<W+50){ctx.fillStyle="rgba(255,225,70,.25)";ctx.fillRect(fx-8,120,16,310);ctx.lineWidth=5;ctx.strokeStyle="#ffe65a";ctx.beginPath();ctx.moveTo(fx,120);ctx.lineTo(fx,430);ctx.stroke()}
+ drawCube(145,playerY,34,rotation);
+ ctx.textAlign="left";ctx.fillStyle="#fff";ctx.font="bold 14px Arial";ctx.fillText("STEREO DASH",24,30);ctx.font="12px Arial";ctx.fillText("ATTEMPT "+attempts,24,50);ctx.fillText(mode===Mode.PRACTICE?"PRACTICE":"NORMAL",24,68);
+ ctx.textAlign="right";ctx.fillText(Math.floor(progress*100)+"%",936,30);ctx.fillStyle="rgba(255,255,255,.25)";round(285,18,390,10,8);ctx.fill();ctx.fillStyle="#32f0e1";round(285,18,390*progress,10,8);ctx.fill();
+ if(mode===Mode.PRACTICE&&!paused){practiceButton(placeButton,true);practiceButton(removeButton,false);ctx.textAlign="center";ctx.font="bold 10px Arial";ctx.fillStyle="#eaffea";ctx.fillText("Z",405,532);ctx.fillText("X",555,532)}
+ if(!started&&!dead&&!won&&!paused){overlay();centered("READY",235,42);centered("SPACE / UP / CLICK — JUMP",275,17,"#5af5ff")}
+ if(dead){overlay();centered("CRASH!",225,46);centered(mode===Mode.PRACTICE?"SPACE — RESPAWN AT CHECKPOINT":"SPACE — TRY AGAIN",270,16,"#5af5ff")}
+ if(won){overlay();centered("LEVEL COMPLETE!",225,40);centered("SPACE — PLAY AGAIN",270,17,"#5af5ff")}
+ if(paused){overlay();centered("PAUSED",190,42);button(350,235,260,48,"RESUME","#00a578");button(350,295,260,48,"RESTART","#0087c8");button(350,355,260,48,"MENU","#6e37b4")}
+}
+function frame(){if(screen===Screen.GAME&&started&&!dead&&!won&&!paused)update();ctx.clearRect(0,0,W,H);if(screen===Screen.MENU)drawMenu();else if(screen===Screen.SELECT)drawSelect();else if(screen===Screen.SETTINGS)drawSettings();else drawGame();requestAnimationFrame(frame)}
+function coords(e){const b=canvas.getBoundingClientRect();return{x:(e.clientX-b.left)*W/b.width,y:(e.clientY-b.top)*H/b.height}}
+function click(x,y){
+ if(screen===Screen.MENU){if(rect(350,330,260,58).x<=x&&x<=610&&y>=330&&y<=388)screen=Screen.SELECT;else if(x>=350&&x<=610&&y>=405&&y<=463)screen=Screen.SETTINGS}
+ else if(screen===Screen.SELECT){if(x>=300&&x<=660&&y>=290&&y<=345)startLevel(Mode.NORMAL);else if(x>=300&&x<=660&&y>=360&&y<=415)startLevel(Mode.PRACTICE);else if(x>=300&&x<=660&&y>=445&&y<=490)screen=Screen.MENU}
+ else if(screen===Screen.SETTINGS){if(x>=280&&x<=680&&y>=235&&y<=295)autoCheckpoints=!autoCheckpoints;else if(x>=350&&x<=610&&y>=355&&y<=410)screen=Screen.MENU}
+ else{if(paused){if(x>=350&&x<=610&&y>=235&&y<=283)paused=false;else if(x>=350&&x<=610&&y>=295&&y<=343)resetRun(true);else if(x>=350&&x<=610&&y>=355&&y<=403){screen=Screen.MENU;paused=false}return}
+  if(mode===Mode.PRACTICE&&x>=placeButton.x&&x<=placeButton.x+placeButton.w&&y>=placeButton.y&&y<=placeButton.y+placeButton.h){placeCheckpoint();return}
+  if(mode===Mode.PRACTICE&&x>=removeButton.x&&x<=removeButton.x+removeButton.w&&y>=removeButton.y&&y<=removeButton.y+removeButton.h){removeCheckpoint();return}jump()}
+}
+canvas.addEventListener("pointerdown",e=>{e.preventDefault();const p=coords(e);click(p.x,p.y);canvas.focus()});
+window.addEventListener("keydown",e=>{const k=e.code;if(["Space","ArrowUp"].includes(k))e.preventDefault();if(k==="Escape"){if(screen===Screen.GAME&&!dead&&!won)paused=!paused;else if(screen!==Screen.MENU)screen=Screen.MENU}
+ else if(screen===Screen.GAME){if(k==="KeyZ"&&mode===Mode.PRACTICE)placeCheckpoint();else if(k==="KeyX"&&mode===Mode.PRACTICE)removeCheckpoint();else if(k==="Space"||k==="ArrowUp")jump();else if(k==="KeyR")resetRun(true)}
+ else if(k==="Enter"){if(screen===Screen.MENU)screen=Screen.SELECT;else if(screen===Screen.SELECT)startLevel(Mode.NORMAL)}});
+buildLevel();resetRun(false);requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
