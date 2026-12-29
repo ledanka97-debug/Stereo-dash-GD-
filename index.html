@@ -1,167 +1,158 @@
 <!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<meta name="theme-color" content="#16002f">
-<title>Stereo Dash 0.3</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#071b45"><title>Stereo Dash — Web</title>
 <style>
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#090018;font-family:Arial,Helvetica,sans-serif;touch-action:none}
-body{display:flex;align-items:center;justify-content:center}
-#shell{width:min(100vw,177.7778vh);height:min(100vh,56.25vw);position:relative;background:#16002f;box-shadow:0 0 45px #6d27c9}
-canvas{display:block;width:100%;height:100%;outline:none}
-#hint{position:absolute;left:0;right:0;bottom:7px;text-align:center;color:#cbb9ef;font-size:clamp(9px,1.3vw,13px);pointer-events:none;text-shadow:0 1px 3px #000}
-</style>
-</head>
-<body>
-<div id="shell"><canvas id="game" width="960" height="540" tabindex="0"></canvas><div id="hint">SPACE / ↑ / CLICK — JUMP · ESC — PAUSE · R — RESTART</div></div>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050d25;font-family:Arial,Helvetica,sans-serif;touch-action:none}body{display:grid;place-items:center}#shell{position:relative;width:min(100vw,177.7778vh);height:min(100vh,56.25vw);background:#102e65;box-shadow:0 0 70px #087cff55}canvas{width:100%;height:100%;display:block;outline:0}#hint{position:absolute;bottom:8px;left:0;right:0;text-align:center;color:#d9eeff;font-size:clamp(9px,1.15vw,13px);text-shadow:0 2px 4px #00102c;pointer-events:none;letter-spacing:1px}
+</style></head><body><div id="shell"><canvas id="game" width="960" height="540" tabindex="0"></canvas><div id="hint">SPACE / ↑ / CLICK — JUMP · HOLD — FLY · ESC — PAUSE · R — RESTART</div></div>
 <script>
 "use strict";
 (()=>{
 const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
-const W=960,H=540,GROUND=430,PLAYER=34,GRAVITY=.72,JUMP=-13.2,SPEED=4.6,LEVEL_LENGTH=5250;
-const C={white:"#fff",cyan:"#32f0e1",purple:"#4e00b4",pink:"#ff3778",green:"#00e150"};
-const Screen={MENU:"menu",SELECT:"select",SETTINGS:"settings",GAME:"game"};
-const Mode={NORMAL:"normal",PRACTICE:"practice"};
-let screen=Screen.MENU,mode=Mode.NORMAL,camera=0,playerY=GROUND-PLAYER,vy=0,rotation=0,progress=0;
-let grounded=true,started=false,dead=false,won=false,paused=false,autoCheckpoints=false,attempts=1,lastAuto=0;
-let obstacles=[],checkpoints=[];
-const rect=(x,y,w,h)=>({x,y,w,h});
-const placeButton=rect(350,462,110,58),removeButton=rect(500,462,110,58);
-function buildLevel(){
- obstacles=[];
- const spike=x=>obstacles.push({x,y:GROUND-36,w:36,h:36,spike:true});
- const block=(x,n)=>{let h=n*42;obstacles.push({x,y:GROUND-h,w:44,h,spike:false})};
- spike(470);spike(700);spike(900);spike(936);block(1160,1);spike(1390);spike(1426);block(1650,1);
- spike(1880);spike(1916);spike(2150);spike(2186);spike(2222);block(2470,1);spike(2730);spike(2766);
- block(3010,2);spike(3300);spike(3336);block(3590,1);spike(3850);spike(3886);spike(3922);
- block(4200,2);spike(4510);spike(4546);block(4810,1);spike(5070);spike(5106);
+const W=960,H=540,G=430,CEIL=86,PLAYER=34,STEP=1000/60;
+const TOTAL=27846,SPEED=5.2,SHIP_START=8075,CUBE_AGAIN=12809,SHIP_AGAIN=23669;
+const S={MENU:0,SELECT:1,GAME:2,SETTINGS:3},M={NORMAL:0,PRACTICE:1};
+let screen=S.MENU,mode=M.NORMAL,cam=0,py=G-PLAYER,vy=0,rot=0,form="cube",grounded=true,dead=false,won=false,paused=false,held=false,attempt=1,progress=0,autoCP=false,checkpoints=[],lastAuto=0,particles=[],trail=[],flash=0,shake=0,previous=0,acc=0,error=null;
+const objects=[],portals=[];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const mix=(a,b,t)=>a+(b-a)*t;
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function addSpike(x,dir="up",w=36,h=36){objects.push({type:"spike",x,y:dir==="up"?G-h:CEIL,w,h,dir})}
+function addBlock(x,y=G-42,w=42,h=42){objects.push({type:"block",x,y,w,h})}
+function addPlatform(x,y,w=42,h=18){objects.push({type:"platform",x,y,w,h})}
+function portal(x,to){portals.push({x,to})}
+function build(){
+ objects.length=0;portals.length=0;
+ // Introductory cube section: isolated jumps, columns, floating platforms and compact triple-spike patterns.
+ [470,760,1050,1190,1230].forEach((x,i)=>addSpike(x));
+ addBlock(1450);addSpike(1690);addSpike(1726);addBlock(1950,G-84);addSpike(2210);addSpike(2246);
+ addPlatform(2470,G-65,44);addPlatform(2540,G-105,44);addSpike(2630);addSpike(2666);
+ addBlock(2860);addBlock(2902);addSpike(3110);addSpike(3146);addSpike(3182);
+ addPlatform(3420,G-58,44);addPlatform(3500,G-95,44);addPlatform(3580,G-58,44);
+ addBlock(3780,G-84);addSpike(3970);addSpike(4006);addSpike(4042);
+ addBlock(4280);addSpike(4490);addSpike(4526);addBlock(4770,G-84);addSpike(4990);addSpike(5026);
+ // First ship: open start, then alternating floor/ceiling hazards and a tighter purple corridor.
+ for(let x=8460;x<12480;x+=440){addSpike(x,"up",42,54);if(x>9600)addSpike(x+220,"down",42,54)}
+ for(let x=10200;x<12700;x+=520){addBlock(x,CEIL+62,42,42)}
+ // Second cube section, including columns and descending block patterns.
+ for(let x=13150;x<14700;x+=300){addBlock(x,G-42);if(x%2)addSpike(x+110)}
+ [14980,15016,15320,15356,15392].forEach(x=>addSpike(x));
+ addPlatform(15700,G-58,42);addPlatform(15775,G-58,42);addPlatform(15850,G-58,42);addPlatform(15925,G-58,42);
+ for(let i=0;i<5;i++)addBlock(16200+i*70,G-42-i*35,42,42);
+ addSpike(16620);addSpike(16980);addSpike(17016);addSpike(17360);addSpike(17396);addSpike(17432);
+ addBlock(17780,G-84);addBlock(17822,G-84);addSpike(18100);addSpike(18136);addSpike(18440);
+ for(let i=0;i<4;i++){addBlock(18800+i*74,G-42-(i%2)*35,42,42);addSpike(18840+i*74)}
+ addSpike(19350);addSpike(19386);addSpike(19422);addBlock(19800,G-84);addSpike(20080);addSpike(20116);
+ addPlatform(20400,G-55,44);addPlatform(20480,G-90,44);addPlatform(20560,G-55,44);
+ addSpike(20820);addSpike(20856);addBlock(21100,G-84);addBlock(21142,G-84);addSpike(21400);addSpike(21436);addSpike(21472);
+ addBlock(21820);addSpike(22080);addSpike(22116);addBlock(22400,G-84);addSpike(22700);addSpike(22736);addSpike(23040);addSpike(23076);addSpike(23112);
+ // Final ship: alternating floor and ceiling formations with a clean finish.
+ for(let x=24050;x<27650;x+=390){addSpike(x,"up",42,48);addSpike(x+190,"down",42,48)}
+ for(let x=24500;x<27400;x+=780)addBlock(x,CEIL+74,48,42);
+ portal(SHIP_START,"ship");portal(CUBE_AGAIN,"cube");portal(SHIP_AGAIN,"ship");portal(TOTAL-350,"finish");
+ objects.sort((a,b)=>a.x-b.x);portals.sort((a,b)=>a.x-b.x);
 }
-function resetRun(count){if(count)attempts++;camera=0;playerY=GROUND-PLAYER;vy=0;rotation=0;progress=0;grounded=true;started=dead=won=paused=false;checkpoints=[];lastAuto=0}
-function startLevel(m){mode=m;attempts=1;resetRun(false);screen=Screen.GAME;canvas.focus()}
-function respawn(){if(!checkpoints.length){resetRun(true);return}const cp=checkpoints[checkpoints.length-1];camera=cp.camera;playerY=cp.y;vy=0;rotation=0;grounded=true;progress=Math.min(1,camera/LEVEL_LENGTH);started=dead=won=paused=false;attempts++}
-function jump(){
- if(screen!==Screen.GAME||paused)return;
- if(dead){if(mode===Mode.PRACTICE&&checkpoints.length)respawn();else resetRun(true);return}
- if(won){resetRun(true);return}
- started=true;if(grounded){vy=JUMP;grounded=false}
+function reset(count=true){if(count)attempt++;cam=0;py=G-PLAYER;vy=0;rot=0;form="cube";grounded=true;dead=won=paused=false;held=false;progress=0;checkpoints=[];particles=[];trail=[];lastAuto=0;flash=0;shake=0;previous=0;acc=0}
+function start(m){mode=m;attempt=1;reset(false);screen=S.GAME;canvas.focus()}
+function setCheckpoint(){if(screen!==S.GAME||mode!==M.PRACTICE||paused||dead||won||checkpoints.length>=250)return;checkpoints.push({cam,py,form,rot});}
+function removeCheckpoint(){if(mode===M.PRACTICE&&checkpoints.length)checkpoints.pop()}
+function respawn(){if(!checkpoints.length){reset(true);return}const p=checkpoints[checkpoints.length-1];cam=p.cam;py=p.py;form=p.form;rot=p.rot;vy=0;grounded=true;dead=won=paused=false;progress=cam/TOTAL;particles=[];attempt++}
+function jump(){if(screen!==S.GAME||paused)return;if(dead){mode===M.PRACTICE&&checkpoints.length?respawn():reset(true);return}if(won){reset(true);return}if(form==="cube"){if(grounded){vy=-13.1;grounded=false;burst(145,py+PLAYER,7,"#a9fff5")}}else held=true}
+function burst(x,y,n,color){for(let i=0;i<n;i++)particles.push({x,y,vx:rnd(-3,3),vy:rnd(-4,1),life:rnd(16,30),max:30,color,size:rnd(2,5)})}
+function crash(){dead=true;held=false;shake=12;flash=1;burst(145,py+17,28,"#fff")}
+function collideSpike(o,left,right,top,bottom){
+ if(right<=o.x||left>=o.x+o.w||bottom<=o.y||top>=o.y+o.h)return false;
+ const tri=o.dir==="up"?[[o.x,o.y+o.h],[o.x+o.w/2,o.y],[o.x+o.w,o.y+o.h]]:[[o.x,o.y],[o.x+o.w/2,o.y+o.h],[o.x+o.w,o.y]];
+ const box=[[left,top],[right,top],[right,bottom],[left,bottom]],axes=[[1,0],[0,1]];
+ for(let i=0;i<3;i++){let a=tri[i],b=tri[(i+1)%3];axes.push([-(b[1]-a[1]),b[0]-a[0]])}
+ for(const a of axes){const t=tri.map(p=>p[0]*a[0]+p[1]*a[1]),b=box.map(p=>p[0]*a[0]+p[1]*a[1]);if(Math.max(...t)<=Math.min(...b)+.01||Math.max(...b)<=Math.min(...t)+.01)return false}
+ return true;
 }
-function placeCheckpoint(){if(screen!==Screen.GAME||mode!==Mode.PRACTICE||paused||dead||won||checkpoints.length>=200)return;checkpoints.push({camera,y:playerY})}
-function removeCheckpoint(){if(screen!==Screen.GAME||mode!==Mode.PRACTICE||paused)return;checkpoints.pop()}
-function die(){dead=true;started=false}
 function update(){
- const oldY=playerY,oldBottom=oldY+PLAYER;camera+=SPEED;vy+=GRAVITY;playerY+=vy;grounded=false;
- if(playerY+PLAYER>=GROUND){playerY=GROUND-PLAYER;vy=0;grounded=true}
- const left=camera+145+4,right=camera+145+PLAYER-4,top=playerY+4;let bottom=playerY+PLAYER-3;
- for(const o of obstacles){if(o.spike||right<=o.x||left>=o.x+o.w)continue;const overlap=bottom>o.y+1&&top<o.y+o.h;if(!overlap)continue;
-  if(vy>=0&&oldBottom<=o.y+7){playerY=o.y-PLAYER;vy=0;grounded=true;bottom=playerY+PLAYER-3}else{die();return}}
- // Exact triangle/AABB separating-axis test, matching the Java Area intersection.
- for(const o of obstacles){if(!o.spike||right<=o.x||left>=o.x+o.w)continue;
-  const tri=[[o.x,GROUND],[o.x+o.w/2,o.y],[o.x+o.w,GROUND]];
-  const box=[[left,top],[right,top],[right,bottom],[left,bottom]];
-  const axes=[[1,0],[0,1]];
-  for(let i=0;i<3;i++){const a=tri[i],b=tri[(i+1)%3],dx=b[0]-a[0],dy=b[1]-a[1];axes.push([-dy,dx])}
-  let hit=true;
-  for(const axis of axes){const tp=tri.map(p=>p[0]*axis[0]+p[1]*axis[1]),bp=box.map(p=>p[0]*axis[0]+p[1]*axis[1]);
-   if(Math.max(...tp)<Math.min(...bp)||Math.max(...bp)<Math.min(...tp)){hit=false;break}}
-  if(hit){die();return}}
- if(grounded)rotation=Math.round(rotation/(Math.PI/2))*(Math.PI/2);else rotation+=.105;
- if(mode===Mode.PRACTICE&&autoCheckpoints&&grounded&&camera-lastAuto>=650){checkpoints.push({camera,y:playerY});lastAuto=camera}
- progress=Math.min(1,camera/LEVEL_LENGTH);if(camera>=LEVEL_LENGTH){won=true;started=false}
-}
-function polygon(points,fill,stroke,line=2){ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)ctx.lineTo(points[i][0],points[i][1]);ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.lineWidth=line;ctx.strokeStyle=stroke;ctx.stroke()}}
-function centered(text,y,size,color="#fff"){ctx.font="bold "+size+"px Arial";ctx.textAlign="center";ctx.fillStyle=color;ctx.fillText(text,W/2,y)}
-function background(offset){
- const grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,"#4e00b4");grad.addColorStop(1,"#0d0030");ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
- ctx.strokeStyle="rgba(160,75,255,.14)";ctx.lineWidth=1;const shift=(offset*.25)%80;
- for(let x=-shift;x<W;x+=80){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.moveTo(x,0);ctx.lineTo(x+180,H);ctx.stroke()}
- for(let y=20;y<H;y+=80){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
- ctx.fillStyle="#1e0a4b";ctx.fillRect(0,GROUND,W,H-GROUND);ctx.fillStyle="#46f0ff";ctx.fillRect(0,GROUND,W,4);
- ctx.strokeStyle="rgba(50,150,255,.35)";for(let x=0;x<W;x+=34)ctx.strokeRect(x,GROUND+8,25,24)
-}
-function button(x,y,w,h,label,color){
- ctx.fillStyle="rgba(0,0,0,.36)";round(x+3,y+5,w,h,16);ctx.fill();
- const gr=ctx.createLinearGradient(x,y,x,y+h);gr.addColorStop(0,color);gr.addColorStop(1,shade(color));ctx.fillStyle=gr;round(x,y,w,h,16);ctx.fill();
- ctx.lineWidth=2;ctx.strokeStyle="rgba(230,220,255,.75)";round(x,y,w,h,16);ctx.stroke();
- ctx.font="bold 19px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="#fff";ctx.fillText(label,x+w/2,y+h/2+1);ctx.textBaseline="alphabetic"
-}
-function shade(hex){let n=parseInt(hex.slice(1),16);return "#"+[16,8,0].map(s=>Math.max(0,((n>>s)&255)-45).toString(16).padStart(2,"0")).join("")}
-function round(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
-function drawCube(x,y,size,angle){
- ctx.save();ctx.translate(x+size/2,y+size/2);ctx.rotate(angle);ctx.translate(-size/2,-size/2);
- ctx.fillStyle="#00ffdc";ctx.fillRect(0,0,size,size);ctx.lineWidth=3;ctx.strokeStyle="#0a0f2d";ctx.strokeRect(2,2,size-4,size-4);
- ctx.fillStyle="#052d46";ctx.fillRect(8,9,6,7);ctx.fillRect(22,9,6,7);ctx.strokeStyle="#dcffff";ctx.beginPath();ctx.moveTo(8,25);ctx.lineTo(26,25);ctx.stroke();ctx.restore()
-}
-function gem(cx,cy,size){
- ctx.fillStyle="rgba(0,255,95,.22)";ctx.beginPath();ctx.arc(cx,cy,size,0,Math.PI*2);ctx.fill();
- polygon([[cx,cy-size],[cx+size/2,cy],[cx,cy+size],[cx-size/2,cy]],"#00e150","#beffcd",2);
- polygon([[cx,cy-size+5],[cx+size/4,cy-2],[cx,cy+size/2],[cx-size/4,cy-2]],"rgba(220,255,225,.7)")
-}
-function overlay(){ctx.fillStyle="rgba(0,0,0,.57)";ctx.fillRect(0,0,W,H)}
-function drawMenu(){background(0);centered("STEREO DASH",145,54);centered("A rhythm platformer",183,18,"#64f5ff");drawCube(455,220,50,0);button(350,330,260,58,"PLAY","#00bedc");button(350,405,260,58,"SETTINGS","#782ddc");centered("SPACE / CLICK — JUMP",505,13,"#dcd2ff")}
-function drawSelect(){background(0);centered("SELECT LEVEL",115,42);button(300,205,360,62,"STEREO MADNESS","#00afdc");button(300,290,360,55,"NORMAL MODE","#00a064");button(300,360,360,55,"PRACTICE MODE","#28a05a");button(300,445,360,45,"BACK","#6437aa");centered("Choose how you want to play",165,16,"#d2c3ff")}
-function drawSettings(){background(0);centered("SETTINGS",130,44);button(280,235,400,60,"AUTO CHECKPOINTS: "+(autoCheckpoints?"ON":"OFF"),autoCheckpoints?"#009664":"#644196");button(350,355,260,55,"BACK","#6437aa");centered("Practice Mode only",310,15,"#cdbfff")}
-function practiceButton(r,add){ctx.fillStyle="rgba(25,8,65,.86)";round(r.x,r.y,r.w,r.h,18);ctx.fill();ctx.lineWidth=2.5;ctx.strokeStyle="#e1cdff";round(r.x,r.y,r.w,r.h,18);ctx.stroke();gem(r.x+r.w/2,r.y+r.h/2,22);if(!add){ctx.lineWidth=4;ctx.strokeStyle="#ff3246";ctx.beginPath();ctx.moveTo(r.x+34,r.y+12);ctx.lineTo(r.x+r.w-34,r.y+r.h-12);ctx.moveTo(r.x+r.w-34,r.y+12);ctx.lineTo(r.x+34,r.y+r.h-12);ctx.stroke()}}
-function drawGame(){
- background(camera);ctx.fillStyle="rgba(115,70,200,.25)";for(let x=-40;x<W+80;x+=160)polygon([[x,GROUND],[x+80,GROUND-90],[x+160,GROUND]],"rgba(115,70,200,.25)");
- if(mode===Mode.PRACTICE)for(const cp of checkpoints){const sx=Math.round(145+cp.camera-camera);if(sx>-30&&sx<W+30)gem(sx,cp.y+PLAYER/2,17)}
- for(const o of obstacles){const sx=Math.round(o.x-camera);if(sx<-60||sx>W+60)continue;if(o.spike)polygon([[sx,GROUND],[sx+18,GROUND-36],[sx+36,GROUND]],"#ff3778","#ffbee1",3);else{ctx.fillStyle="#19b4dc";ctx.fillRect(sx,o.y,o.w,o.h);ctx.lineWidth=3;ctx.strokeStyle="#a0faff";ctx.strokeRect(sx+1,o.y+1,o.w-2,o.h-2);ctx.fillStyle="#0a4182";ctx.fillRect(sx+7,o.y+7,o.w-14,o.h-14)}}
- const fx=LEVEL_LENGTH-camera;if(fx<W+50){ctx.fillStyle="rgba(255,225,70,.25)";ctx.fillRect(fx-8,120,16,310);ctx.lineWidth=5;ctx.strokeStyle="#ffe65a";ctx.beginPath();ctx.moveTo(fx,120);ctx.lineTo(fx,430);ctx.stroke()}
- drawCube(145,playerY,34,rotation);
- ctx.textAlign="left";ctx.fillStyle="#fff";ctx.font="bold 14px Arial";ctx.fillText("STEREO DASH",24,30);ctx.font="12px Arial";ctx.fillText("ATTEMPT "+attempts,24,50);ctx.fillText(mode===Mode.PRACTICE?"PRACTICE":"NORMAL",24,68);
- ctx.textAlign="right";ctx.fillText(Math.floor(progress*100)+"%",936,30);ctx.fillStyle="rgba(255,255,255,.25)";round(285,18,390,10,8);ctx.fill();ctx.fillStyle="#32f0e1";round(285,18,390*progress,10,8);ctx.fill();
- if(mode===Mode.PRACTICE&&!paused){practiceButton(placeButton,true);practiceButton(removeButton,false);ctx.textAlign="center";ctx.font="bold 10px Arial";ctx.fillStyle="#eaffea";ctx.fillText("Z",405,532);ctx.fillText("X",555,532)}
- if(!started&&!dead&&!won&&!paused){overlay();centered("READY",235,42);centered("SPACE / UP / CLICK — JUMP",275,17,"#5af5ff")}
- if(dead){overlay();centered("CRASH!",225,46);centered(mode===Mode.PRACTICE?"SPACE — RESPAWN AT CHECKPOINT":"SPACE — TRY AGAIN",270,16,"#5af5ff")}
- if(won){overlay();centered("LEVEL COMPLETE!",225,40);centered("SPACE — PLAY AGAIN",270,17,"#5af5ff")}
- if(paused){overlay();centered("PAUSED",190,42);button(350,235,260,48,"RESUME","#00a578");button(350,295,260,48,"RESTART","#0087c8");button(350,355,260,48,"MENU","#6e37b4")}
-}
-// Fixed 60 Hz simulation: gameplay speed no longer depends on monitor refresh rate.
-let previousFrameTime=0,frameAccumulator=0,engineError=null;
-const FIXED_STEP=1000/60;
-function frame(timestamp){
- requestAnimationFrame(frame);
- if(engineError){
-  ctx.clearRect(0,0,W,H);background(camera);overlay();
-  centered("GAME ERROR",210,38,"#ff5577");
-  centered("Press R to safely restart",255,18,"#ffffff");
-  return;
- }
- try{
-  if(!previousFrameTime)previousFrameTime=timestamp;
-  const elapsed=Math.min(100,Math.max(0,timestamp-previousFrameTime));
-  previousFrameTime=timestamp;
-  frameAccumulator+=elapsed;
-  while(frameAccumulator>=FIXED_STEP){
-   if(screen===Screen.GAME&&started&&!dead&&!won&&!paused)update();
-   frameAccumulator-=FIXED_STEP;
+ if(dead||won||paused)return;
+ const oldCam=cam;cam=Math.min(TOTAL,cam+SPEED);
+ const px=145,oldY=py;
+ for(const p of portals){if(oldCam+px<p.x&&cam+px>=p.x){if(p.to==="ship"||p.to==="cube"){form=p.to;vy=0;grounded=form==="cube";py=form==="ship"?270:G-PLAYER;flash=.7;burst(px+17,py+17,16,form==="ship"?"#ff8bdf":"#8afff1")}}}
+ if(form==="cube"){
+  vy+=.72;py+=vy;grounded=false;
+  if(py+PLAYER>=G){py=G-PLAYER;vy=0;grounded=true}
+  const left=cam+px+5,right=left+PLAYER-10,top=py+5,bottom=py+PLAYER-3;
+  for(const o of objects){if(o.x>right+5)break;if(o.x+o.w<left)continue;
+   if(o.type==="block"||o.type==="platform"){
+    if(right>o.x&&left<o.x+o.w&&bottom>o.y+2&&top<o.y+o.h){
+     if(vy>=0&&oldY+PLAYER<=o.y+9){py=o.y-PLAYER;vy=0;grounded=true}else{crash();return}
+    }
+   }else if(collideSpike(o,left,right,top,bottom)){crash();return}
   }
-  ctx.clearRect(0,0,W,H);
-  if(screen===Screen.MENU)drawMenu();
-  else if(screen===Screen.SELECT)drawSelect();
-  else if(screen===Screen.SETTINGS)drawSettings();
-  else drawGame();
- }catch(error){
-  console.error("Stereo Dash engine error:",error);
-  engineError=error;
-  started=false;paused=true;
+  if(grounded)rot=Math.round(rot/(Math.PI/2))*(Math.PI/2);else rot+=.105;
+ }else{
+  // Ship flight is continuous: hold to thrust up, release to descend.
+  vy+=held?-.43:.34;vy=clamp(vy,-6.2,6.2);py+=vy;py=clamp(py,CEIL+9,G-PLAYER-9);
+  const left=cam+px+3,right=left+PLAYER-6,top=py+4,bottom=py+PLAYER-4;
+  if(py<=CEIL+9||py>=G-PLAYER-9){crash();return}
+  for(const o of objects){if(o.x>right+5)break;if(o.x+o.w<left)continue;if(o.type==="spike"&&collideSpike(o,left,right,top,bottom)){crash();return}if(o.type==="block"&&right>o.x&&left<o.x+o.w&&bottom>o.y&&top<o.y+o.h){crash();return}}
  }
+ if(form==="ship"||Math.abs(cam-oldCam)>0){trail.push({x:145,y:py+PLAYER/2,life:18});if(trail.length>35)trail.shift()}
+ if(grounded&&mode===M.PRACTICE&&autoCP&&cam-lastAuto>720){setCheckpoint();lastAuto=cam}
+ progress=cam/TOTAL;if(cam>=TOTAL){won=true;burst(145,py,50,"#ffe66e")}
+ for(const p of particles){p.x+=p.vx;p.y+=p.vy;p.vy+=.15;p.life--}particles=particles.filter(p=>p.life>0);
+ trail.forEach(t=>t.life--);trail=trail.filter(t=>t.life>0);flash=Math.max(0,flash-.045);shake=Math.max(0,shake-.6);
 }
-function coords(e){const b=canvas.getBoundingClientRect();return{x:(e.clientX-b.left)*W/b.width,y:(e.clientY-b.top)*H/b.height}}
+function poly(points,fill,stroke=null,lw=2){ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)ctx.lineTo(points[i][0],points[i][1]);ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.lineWidth=lw;ctx.strokeStyle=stroke;ctx.stroke()}}
+function round(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
+function label(t,x,y,size,color="#fff",align="center"){ctx.font="900 "+size+"px Arial";ctx.textAlign=align;ctx.fillStyle=color;ctx.fillText(t,x,y)}
+function bg(){
+ const phase=cam<SHIP_START?"#0879bd":cam<CUBE_AGAIN?"#4a2a9c":cam<SHIP_AGAIN?"#b33b55":"#56319e";
+ const grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,phase);grad.addColorStop(1,"#07183c");ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+ const drift=cam*.25%80;ctx.strokeStyle="#b6eaff18";ctx.lineWidth=1;
+ for(let x=-drift;x<W;x+=80){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}
+ for(let y=30;y<H;y+=80){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ // distant angular skyline
+ ctx.fillStyle="#07183b55";for(let i=0;i<9;i++){let x=((i*147-cam*.13)%1100+1100)%1100-80;ctx.beginPath();ctx.moveTo(x,G);ctx.lineTo(x+65,250+(i%3)*35);ctx.lineTo(x+130,G);ctx.fill()}
+ ctx.fillStyle="#111b3d";ctx.fillRect(0,G,W,H-G);ctx.fillStyle="#64faff";ctx.fillRect(0,G,W,4);
+ for(let x=-((cam*.8)%42);x<W;x+=42){ctx.fillStyle="#244c76";ctx.fillRect(x,G+7,35,27);ctx.strokeStyle="#50c8ed55";ctx.strokeRect(x+1,G+8,33,25)}
+ if(form==="ship"){ctx.fillStyle="#ffffff13";ctx.fillRect(0,CEIL-5,W,5);ctx.fillStyle="#b8faff";ctx.fillRect(0,CEIL-5,W,2)}
+}
+function drawBlock(o,sx){ctx.save();ctx.shadowColor="#44eaff";ctx.shadowBlur=8;ctx.fillStyle="#163d79";ctx.fillRect(sx,o.y,o.w,o.h);ctx.shadowBlur=0;ctx.lineWidth=3;ctx.strokeStyle="#83edff";ctx.strokeRect(sx+1.5,o.y+1.5,o.w-3,o.h-3);ctx.fillStyle="#2365a0";ctx.fillRect(sx+7,o.y+7,o.w-14,o.h-14);ctx.strokeStyle="#6ceaff";ctx.lineWidth=1.5;ctx.strokeRect(sx+10,o.y+10,o.w-20,o.h-20);ctx.restore()}
+function drawSpike(o,sx){const pts=o.dir==="up"?[[sx,G],[sx+o.w/2,o.y],[sx+o.w,G]]:[[sx,CEIL],[sx+o.w/2,o.y+o.h],[sx+o.w,CEIL]];ctx.save();ctx.shadowColor="#ff70d0";ctx.shadowBlur=10;poly(pts,"#f1f5ff","#a6eaff",2.5);ctx.shadowBlur=0;poly(o.dir==="up"?[[sx+o.w*.24,G-2],[sx+o.w/2,o.y+o.h*.28],[sx+o.w*.76,G-2]]:[[sx+o.w*.24,CEIL+2],[sx+o.w/2,o.y+o.h*.72],[sx+o.w*.76,CEIL+2]],"#86b9e8");ctx.restore()}
+function drawPortal(p){let x=p.x-cam;if(x<-50||x>W+50)return;ctx.save();ctx.translate(x,260);ctx.shadowBlur=18;ctx.shadowColor=p.to==="ship"?"#ff55d9":"#55fff0";ctx.strokeStyle=p.to==="ship"?"#ff70db":"#68fff2";ctx.lineWidth=7;ctx.beginPath();ctx.ellipse(0,0,13,100,0,0,Math.PI*2);ctx.stroke();ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(0,0,6,92,0,0,Math.PI*2);ctx.stroke();ctx.restore()}
+function drawPlayer(){const x=145,y=py+PLAYER/2;
+ if(form==="cube"){ctx.save();ctx.translate(x+17,y);ctx.rotate(rot);ctx.shadowColor="#00ffe0";ctx.shadowBlur=14;ctx.fillStyle="#19f5df";ctx.fillRect(-17,-17,34,34);ctx.shadowBlur=0;ctx.lineWidth=3;ctx.strokeStyle="#e1ffff";ctx.strokeRect(-15.5,-15.5,31,31);ctx.fillStyle="#06365b";ctx.fillRect(-9,-7,6,8);ctx.fillRect(4,-7,6,8);ctx.fillStyle="#fff";ctx.fillRect(-9,6,18,3);ctx.restore()}
+ else{ctx.save();ctx.translate(x,y);ctx.shadowColor="#ff67db";ctx.shadowBlur=17;poly([[-20,-10],[12,-12],[21,0],[12,12],[-20,10]],"#ffb1e8","#fff",3);ctx.shadowBlur=0;poly([[-8,-7],[10,-6],[15,0],[10,6],[-8,7]],"#7d4be4");ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(4,-2,3,0,Math.PI*2);ctx.fill();ctx.restore()}
+}
+function button(x,y,w,h,text,color="#087bb7"){ctx.save();ctx.shadowColor="#00dfff";ctx.shadowBlur=12;let g=ctx.createLinearGradient(x,y,x,y+h);g.addColorStop(0,color);g.addColorStop(1,"#122e69");ctx.fillStyle=g;round(x,y,w,h,10);ctx.fill();ctx.shadowBlur=0;ctx.lineWidth=2.5;ctx.strokeStyle="#c6faff";round(x+1,y+1,w-2,h-2,9);ctx.stroke();label(text,x+w/2,y+h/2+7,18);ctx.restore()}
+function drawMenu(){bg();label("STEREO",480,145,72);label("DASH",480,215,72,"#63fff1");drawIcon(462,270,36);button(340,345,280,62,"PLAY","#009cc6");button(340,425,280,52,"SETTINGS","#6039a6");label("A GEOMETRIC RHYTHM PLATFORMER",480,510,12,"#c9e8ff")}
+function drawIcon(x,y,s){ctx.save();ctx.translate(x,y);ctx.shadowColor="#00ffe0";ctx.shadowBlur=18;ctx.fillStyle="#12efda";ctx.fillRect(-s/2,-s/2,s,s);ctx.shadowBlur=0;ctx.strokeStyle="#fff";ctx.lineWidth=3;ctx.strokeRect(-s/2+2,-s/2+2,s-4,s-4);ctx.fillStyle="#08375c";ctx.fillRect(-s/4,-s/5,5,7);ctx.fillRect(s/8,-s/5,5,7);ctx.restore()}
+function drawSelect(){bg();label("SELECT LEVEL",480,125,43);ctx.fillStyle="#172f62";round(280,170,400,210,14);ctx.fill();ctx.strokeStyle="#8af5ff";ctx.lineWidth=3;round(280,170,400,210,14);ctx.stroke();drawIcon(355,245,48);label("STEREO MADNESS",485,235,27);label("NORMAL · EASY · 1 STAR",485,270,14,"#c7e9ff");button(310,405,155,55,"NORMAL","#008d74");button(495,405,155,55,"PRACTICE","#269c58");button(390,480,180,42,"BACK","#54358c")}
+function drawSettings(){bg();label("SETTINGS",480,145,45);button(290,245,380,62,"AUTO CHECKPOINTS: "+(autoCP?"ON":"OFF"),autoCP?"#078c64":"#55358d");label("PRACTICE MODE ONLY",480,340,14,"#d4eaff");button(390,410,180,50,"BACK","#54358c")}
+function drawGame(){
+ bg();ctx.save();if(shake)ctx.translate(rnd(-shake,shake),rnd(-shake,shake));
+ for(const o of objects){const x=o.x-cam;if(x<-70||x>W+70)continue;if(o.type==="spike")drawSpike(o,x);else drawBlock(o,x)}
+ for(const p of portals)drawPortal(p);
+ for(const cp of checkpoints){const x=145+cp.cam-cam;if(x>-20&&x<W+20){ctx.strokeStyle="#4dff9d";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x,G);ctx.lineTo(x,G-75);ctx.stroke();ctx.fillStyle="#4dff9d";ctx.beginPath();ctx.moveTo(x,G-75);ctx.lineTo(x+23,G-65);ctx.lineTo(x,G-55);ctx.fill()}}
+ for(const t of trail){ctx.globalAlpha=t.life/22*.35;ctx.fillStyle=form==="ship"?"#ff8be3":"#7ffff2";ctx.fillRect(t.x-t.life*2,t.y-3,12,6)}ctx.globalAlpha=1;
+ for(const p of particles){ctx.globalAlpha=p.life/p.max;ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,p.size,p.size)}ctx.globalAlpha=1;
+ drawPlayer();ctx.restore();
+ // Header and progress meter
+ label("STEREO MADNESS",24,30,15,"#fff","left");label("ATTEMPT "+attempt,24,51,12,"#d6eeff","left");label(form==="cube"?"CUBE":"SHIP",24,70,11,"#7ffff4","left");label(Math.floor(progress*100)+"%",936,30,17,"#fff","right");
+ ctx.fillStyle="#07152f99";round(285,15,390,12,8);ctx.fill();ctx.fillStyle="#8dfbff";round(285,15,390*progress,12,8);ctx.fill();
+ if(mode===M.PRACTICE){button(24,465,90,42,"+ CP","#087b69");button(125,465,90,42,"− CP","#713b9b");label("Z",69,524,12);label("X",170,524,12)}
+ if(!dead&&!won&&!paused&&cam===0){ctx.fillStyle="#07142b77";ctx.fillRect(0,0,W,H);label("GET READY",480,240,40);label("TAP OR PRESS SPACE TO JUMP",480,278,16,"#9ffcff")}
+ if(dead||won||paused){ctx.fillStyle="#02091acc";ctx.fillRect(0,0,W,H);label(dead?"CRASH!":won?"LEVEL COMPLETE!":"PAUSED",480,205,44,dead?"#ff83c9":"#a5fff4");if(dead)label(mode===M.PRACTICE&&checkpoints.length?"PRESS TO RESPAWN":"PRESS TO RETRY",480,250,15);if(won)label("STEREO MADNESS — 100%",480,250,15);if(paused){button(365,270,230,48,"RESUME","#078b70");button(365,330,230,48,"RESTART","#087bb7");button(365,390,230,48,"MENU","#55358d")}}
+ if(flash){ctx.fillStyle="rgba(255,255,255,"+(flash*.25)+")";ctx.fillRect(0,0,W,H)}
+}
+function frame(t){requestAnimationFrame(frame);if(error){bg();ctx.fillStyle="#001";ctx.fillRect(0,0,W,H);label("ENGINE ERROR",480,220,36,"#ff83c9");label("PRESS R TO RESTART",480,270,16);return}try{if(!previous)previous=t;acc+=Math.min(100,t-previous);previous=t;while(acc>=STEP){if(screen===S.GAME)update();acc-=STEP}ctx.clearRect(0,0,W,H);if(screen===S.MENU)drawMenu();else if(screen===S.SELECT)drawSelect();else if(screen===S.SETTINGS)drawSettings();else drawGame()}catch(e){console.error(e);error=e;held=false}}
+function point(e){let r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height}}
 function click(x,y){
- if(screen===Screen.MENU){if(rect(350,330,260,58).x<=x&&x<=610&&y>=330&&y<=388)screen=Screen.SELECT;else if(x>=350&&x<=610&&y>=405&&y<=463)screen=Screen.SETTINGS}
- else if(screen===Screen.SELECT){if(x>=300&&x<=660&&y>=290&&y<=345)startLevel(Mode.NORMAL);else if(x>=300&&x<=660&&y>=360&&y<=415)startLevel(Mode.PRACTICE);else if(x>=300&&x<=660&&y>=445&&y<=490)screen=Screen.MENU}
- else if(screen===Screen.SETTINGS){if(x>=280&&x<=680&&y>=235&&y<=295)autoCheckpoints=!autoCheckpoints;else if(x>=350&&x<=610&&y>=355&&y<=410)screen=Screen.MENU}
- else{if(paused){if(x>=350&&x<=610&&y>=235&&y<=283)paused=false;else if(x>=350&&x<=610&&y>=295&&y<=343)resetRun(true);else if(x>=350&&x<=610&&y>=355&&y<=403){screen=Screen.MENU;paused=false}return}
-  if(mode===Mode.PRACTICE&&x>=placeButton.x&&x<=placeButton.x+placeButton.w&&y>=placeButton.y&&y<=placeButton.y+placeButton.h){placeCheckpoint();return}
-  if(mode===Mode.PRACTICE&&x>=removeButton.x&&x<=removeButton.x+removeButton.w&&y>=removeButton.y&&y<=removeButton.y+removeButton.h){removeCheckpoint();return}jump()}
+ if(screen===S.MENU){if(x>340&&x<620&&y>345&&y<407)screen=S.SELECT;else if(x>340&&x<620&&y>425&&y<477)screen=S.SETTINGS}
+ else if(screen===S.SELECT){if(x>300&&x<465&&y>405&&y<460)start(M.NORMAL);else if(x>495&&x<650&&y>405&&y<460)start(M.PRACTICE);else if(y>480)screen=S.MENU}
+ else if(screen===S.SETTINGS){if(y>245&&y<310)autoCP=!autoCP;else if(y>410)screen=S.MENU}
+ else if(paused){if(y>270&&y<318)paused=false;else if(y>330&&y<378)reset(true);else if(y>390&&y<438){screen=S.MENU;paused=false}}
+ else if(mode===M.PRACTICE&&y>455&&x<220){x<115?setCheckpoint():removeCheckpoint()}
+ else jump();
 }
-canvas.addEventListener("pointerdown",e=>{e.preventDefault();const p=coords(e);click(p.x,p.y);canvas.focus()});
-window.addEventListener("keydown",e=>{const k=e.code;if(["Space","ArrowUp"].includes(k))e.preventDefault();if(k==="Escape"){if(screen===Screen.GAME&&!dead&&!won)paused=!paused;else if(screen!==Screen.MENU)screen=Screen.MENU}
- else if(screen===Screen.GAME){if(k==="KeyZ"&&mode===Mode.PRACTICE)placeCheckpoint();else if(k==="KeyX"&&mode===Mode.PRACTICE)removeCheckpoint();else if(k==="Space"||k==="ArrowUp")jump();else if(k==="KeyR"){engineError=null;previousFrameTime=0;frameAccumulator=0;resetRun(true)}}
- else if(k==="Enter"){if(screen===Screen.MENU)screen=Screen.SELECT;else if(screen===Screen.SELECT)startLevel(Mode.NORMAL)}});
-buildLevel();resetRun(false);requestAnimationFrame(frame);
+canvas.addEventListener("pointerdown",e=>{e.preventDefault();const p=point(e);if(screen===S.GAME&&form==="ship"&&!paused&&!dead&&!won){held=true}else click(p.x,p.y);canvas.focus()});
+window.addEventListener("pointerup",()=>held=false);window.addEventListener("pointercancel",()=>held=false);
+window.addEventListener("keydown",e=>{if(["Space","ArrowUp"].includes(e.code))e.preventDefault();if(e.code==="Escape"){if(screen===S.GAME&&!dead&&!won)paused=!paused;else if(screen!==S.MENU)screen=S.MENU;held=false;return}if(screen===S.GAME){if(e.code==="Space"||e.code==="ArrowUp"){if(!e.repeat)jump();if(form==="ship")held=true}else if(e.code==="KeyZ")setCheckpoint();else if(e.code==="KeyX")removeCheckpoint();else if(e.code==="KeyR"){error=null;reset(true)}}else if(e.code==="Enter"){if(screen===S.MENU)screen=S.SELECT;else if(screen===S.SELECT)start(M.NORMAL)}});
+window.addEventListener("keyup",e=>{if(e.code==="Space"||e.code==="ArrowUp")held=false});
+build();requestAnimationFrame(frame);
 })();
-</script>
-</body>
-</html>
+</script></body></html>
