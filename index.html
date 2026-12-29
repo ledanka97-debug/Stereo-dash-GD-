@@ -85,9 +85,14 @@ function update(){
   if(grounded)rot=Math.round(rot/(Math.PI/2))*(Math.PI/2);else rot+=.105;
  }else{
   // Ship flight is continuous: hold to thrust up, release to descend.
-  vy+=held?-.43:.34;vy=clamp(vy,-6.2,6.2);py+=vy;py=clamp(py,CEIL+9,G-PLAYER-9);
+  vy+=held?-.43:.34;vy=clamp(vy,-6.2,6.2);py+=vy;
+  // In the original Ship mode, touching the flight ceiling/floor is not
+  // an automatic crash. The ship is constrained by the playfield boundary;
+  // only actual obstacle collisions destroy it.
+  const shipMinY=CEIL+9,shipMaxY=G-PLAYER-9;
+  if(py<shipMinY){py=shipMinY;if(vy<0)vy=0}
+  if(py>shipMaxY){py=shipMaxY;if(vy>0)vy=0}
   const left=cam+px+3,right=left+PLAYER-6,top=py+4,bottom=py+PLAYER-4;
-  if(py<=CEIL+9||py>=G-PLAYER-9){crash();return}
   for(const o of objects){if(o.x>right+5)break;if(o.x+o.w<left)continue;if(o.type==="spike"&&collideSpike(o,left,right,top,bottom)){crash();return}if(o.type==="block"&&right>o.x&&left<o.x+o.w&&bottom>o.y&&top<o.y+o.h){crash();return}}
  }
  if(form==="ship"||Math.abs(cam-oldCam)>0){trail.push({x:145,y:py+PLAYER/2,life:18});if(trail.length>35)trail.shift()}
