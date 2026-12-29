@@ -52,7 +52,7 @@ function die(){dead=true;started=false}
 function update(){
  const oldY=playerY,oldBottom=oldY+PLAYER;camera+=SPEED;vy+=GRAVITY;playerY+=vy;grounded=false;
  if(playerY+PLAYER>=GROUND){playerY=GROUND-PLAYER;vy=0;grounded=true}
- const left=camera+145+4,right=camera+145+PLAYER-4,top=playerY+4,bottom=playerY+PLAYER-3;
+ const left=camera+145+4,right=camera+145+PLAYER-4,top=playerY+4;let bottom=playerY+PLAYER-3;
  for(const o of obstacles){if(o.spike||right<=o.x||left>=o.x+o.w)continue;const overlap=bottom>o.y+1&&top<o.y+o.h;if(!overlap)continue;
   if(vy>=0&&oldBottom<=o.y+7){playerY=o.y-PLAYER;vy=0;grounded=true;bottom=playerY+PLAYER-3}else{die();return}}
  // Exact triangle/AABB separating-axis test, matching the Java Area intersection.
