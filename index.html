@@ -116,7 +116,37 @@ function drawGame(){
  if(won){overlay();centered("LEVEL COMPLETE!",225,40);centered("SPACE — PLAY AGAIN",270,17,"#5af5ff")}
  if(paused){overlay();centered("PAUSED",190,42);button(350,235,260,48,"RESUME","#00a578");button(350,295,260,48,"RESTART","#0087c8");button(350,355,260,48,"MENU","#6e37b4")}
 }
-function frame(){if(screen===Screen.GAME&&started&&!dead&&!won&&!paused)update();ctx.clearRect(0,0,W,H);if(screen===Screen.MENU)drawMenu();else if(screen===Screen.SELECT)drawSelect();else if(screen===Screen.SETTINGS)drawSettings();else drawGame();requestAnimationFrame(frame)}
+// Fixed 60 Hz simulation: gameplay speed no longer depends on monitor refresh rate.
+let previousFrameTime=0,frameAccumulator=0,engineError=null;
+const FIXED_STEP=1000/60;
+function frame(timestamp){
+ requestAnimationFrame(frame);
+ if(engineError){
+  ctx.clearRect(0,0,W,H);background(camera);overlay();
+  centered("GAME ERROR",210,38,"#ff5577");
+  centered("Press R to safely restart",255,18,"#ffffff");
+  return;
+ }
+ try{
+  if(!previousFrameTime)previousFrameTime=timestamp;
+  const elapsed=Math.min(100,Math.max(0,timestamp-previousFrameTime));
+  previousFrameTime=timestamp;
+  frameAccumulator+=elapsed;
+  while(frameAccumulator>=FIXED_STEP){
+   if(screen===Screen.GAME&&started&&!dead&&!won&&!paused)update();
+   frameAccumulator-=FIXED_STEP;
+  }
+  ctx.clearRect(0,0,W,H);
+  if(screen===Screen.MENU)drawMenu();
+  else if(screen===Screen.SELECT)drawSelect();
+  else if(screen===Screen.SETTINGS)drawSettings();
+  else drawGame();
+ }catch(error){
+  console.error("Stereo Dash engine error:",error);
+  engineError=error;
+  started=false;paused=true;
+ }
+}
 function coords(e){const b=canvas.getBoundingClientRect();return{x:(e.clientX-b.left)*W/b.width,y:(e.clientY-b.top)*H/b.height}}
 function click(x,y){
  if(screen===Screen.MENU){if(rect(350,330,260,58).x<=x&&x<=610&&y>=330&&y<=388)screen=Screen.SELECT;else if(x>=350&&x<=610&&y>=405&&y<=463)screen=Screen.SETTINGS}
@@ -128,7 +158,7 @@ function click(x,y){
 }
 canvas.addEventListener("pointerdown",e=>{e.preventDefault();const p=coords(e);click(p.x,p.y);canvas.focus()});
 window.addEventListener("keydown",e=>{const k=e.code;if(["Space","ArrowUp"].includes(k))e.preventDefault();if(k==="Escape"){if(screen===Screen.GAME&&!dead&&!won)paused=!paused;else if(screen!==Screen.MENU)screen=Screen.MENU}
- else if(screen===Screen.GAME){if(k==="KeyZ"&&mode===Mode.PRACTICE)placeCheckpoint();else if(k==="KeyX"&&mode===Mode.PRACTICE)removeCheckpoint();else if(k==="Space"||k==="ArrowUp")jump();else if(k==="KeyR")resetRun(true)}
+ else if(screen===Screen.GAME){if(k==="KeyZ"&&mode===Mode.PRACTICE)placeCheckpoint();else if(k==="KeyX"&&mode===Mode.PRACTICE)removeCheckpoint();else if(k==="Space"||k==="ArrowUp")jump();else if(k==="KeyR"){engineError=null;previousFrameTime=0;frameAccumulator=0;resetRun(true)}}
  else if(k==="Enter"){if(screen===Screen.MENU)screen=Screen.SELECT;else if(screen===Screen.SELECT)startLevel(Mode.NORMAL)}});
 buildLevel();resetRun(false);requestAnimationFrame(frame);
 })();
